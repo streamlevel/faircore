@@ -1,0 +1,95 @@
+name: Submit or Update GME SOP
+description: Create or update a standardized GME Standard Operating Procedure without writing YAML.
+title: "[SOP]: "
+labels: ["sop-submission"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill out the fields below to generate a schema-validated SOP file. Once submitted, an automated check will verify your entries and open a Pull Request for review.
+
+  - type: input
+    id: sop_id
+    attributes:
+      label: SOP Document ID
+      description: "Format: GME-SOP-XXX-000 (e.g., GME-SOP-ONB-004)"
+      placeholder: "GME-SOP-ONB-004"
+    validations:
+      required: true
+
+  - type: input
+    id: title
+    attributes:
+      label: SOP Title
+      placeholder: "Incoming Intern Hospital Credentialing & NPI Verification"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: academic_year
+    attributes:
+      label: Academic Year
+      options:
+        - "2026-2027"
+        - "2027-2028"
+        - "2028-2029"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: status
+    attributes:
+      label: Lifecycle Status
+      options:
+        - draft
+        - active
+        - archived
+    validations:
+      required: true
+
+  - type: dropdown
+    id: process_type
+    attributes:
+      label: GME Process Domain
+      options:
+        - recruitment
+        - onboarding
+        - evaluation
+        - graduation
+        - accreditation
+    validations:
+      required: true
+
+  - type: input
+    id: acgme_cpr
+    attributes:
+      label: ACGME Common Program Requirement (Optional)
+      placeholder: "II.B.4"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Required GME Systems / Platforms
+      options:
+        - label: MedHub
+        - label: New Innovations
+        - label: ACGME ADS
+        - label: Thalamus
+        - label: ERAS PDWS
+        - label: Hospital Credentialing Portal
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Action Steps
+      description: |
+        Enter one step per line using the format: `Owner | Due Offset Days (optional) | Action Description`
+        Example: `Program Coordinator | -75 | Verify NPI registration and state license application.`
+      placeholder: |
+        Program Coordinator | -75 | Verify NPI registration and state training license application receipt.
+        Program Director | -45 | Sign off on initial clinical privilege attestation.
+    validations:
+      required: true

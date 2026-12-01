@@ -1,0 +1,129 @@
+name: Convert & Validate SOP Issue Form
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  process-sop:
+    if: contains(github.event.issue.labels.*.name, 'sop-submission')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Parse Issue Form into YAML
+        id: parse
+        uses: stefanbuck/github-issue-parser@v3
+        with:
+          template-path: .github/ISSUE_TEMPLATE/submit-sop.yml
+
+      - name: Set up Python & Schema Validator
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pyyaml check-jsonschema
+
+      - name: Build YAML SOP File
+        id: build_yaml
+        env:
+          FORM_DATA: ${{ steps.parse.outputs.jsonString }}
+        run: |
+          python - << 'EOF'
+          import json, os, yaml
+
+          data = json.loads(os.environ["FORM_DATA"])
+          sop_id = data["sop_id"].strip().upper()
+
+          # Parse checked platforms
+          platforms = [
+              item["label"] for item in data.get("platforms", [])
+              if item.get("checked")
+          ]
+
+          # Parse pipe-delimited steps into structured objects
+          steps_list = []
+          raw_lines = [line.strip() for line in data["steps"].splitlines() if line.strip()]
+          for idx, line in enumerate(raw_lines, start=1):
+              parts = [p.strip() for p in line.split("|")]
+              step_obj = {
+                  "step_number": idx,
+                  "owner": parts[0] if len(parts) >= 2 else "Program Coordinator",
+                  "action": parts[-1]
+              }
+              if len(parts) == 3 and parts[1]:
+                  try:
+                      step_obj["due_offset_days"] = int(parts[1])
+                  except ValueError:
+                      step_obj["due_offset_days"] = parts[1] # Let JSON Schema catch invalid integer
+              steps_list.append(step_obj)
+
+          sop_doc = {
+              "id": sop_id,
+              "title": data["title"].strip(),
+              "academic_year": data["academic_year"],
+              "status": data["status"],
+              "process_type": data["process_type"],
+              "platforms": platforms,
+              "steps": steps_list
+          }
+
+          if data.get("acgme_cpr") and data["acgme_cpr"].strip():
+              sop_doc["acgme_cpr_reference"] = data["acgme_cpr"].strip()
+
+          os.makedirs("sops", exist_ok=True)
+          filepath = f"sops/{sop_id}.yaml"
+          with open(filepath, "w") as f:
+              yaml.safe_dump(sop_doc, f, sort_keys=False)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"filepath={filepath}\n")
+              out.write(f"sop_id={sop_id}\n")
+          EOF
+
+      - name: Validate YAML against JSON Schema
+        id: validate
+        continue-on-error: true
+        run: |
+          check-jsonschema --schemafile schemas/sop-schema.json "${{ steps.build_yaml.outputs.filepath }}" > validation_output.txt 2>&1
+
+      - name: Comment Error on Issue if Validation Fails
+        if: steps.validate.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const errors = fs.readFileSync('validation_output.txt', 'utf8');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `### ⚠️ SOP Validation Failed\nYour submission could not be converted because of the following rule check:\n\`\`\`text\n${errors}\n\`\`\`\n**How to fix:** Click the **\`...\`** menu at the top right of your issue above, select **Edit**, fix the field, and click **Update comment** to re-run validation automatically.`
+            });
+
+      - name: Fail Job on Validation Error
+        if: steps.validate.outcome == 'failure'
+        run: exit 1
+
+      - name: Create Pull Request with Validated YAML
+        if: steps.validate.outcome == 'success'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          commit-message: "feat(sop): add/update ${{ steps.build_yaml.outputs.sop_id }}"
+          branch: "sop/${{ steps.build_yaml.outputs.sop_id }}"
+          title: "SOP Submission: ${{ steps.build_yaml.outputs.sop_id }}"
+          body: |
+            Automated SOP generated and schema-validated from #${{ github.event.issue.number }}.
+            - **Document ID:** `${{ steps.build_yaml.outputs.sop_id }}`
+            - **File:** `${{ steps.build_yaml.outputs.filepath }}`
+            
+            Closes #${{ github.event.issue.number }}
+          delete-branch: true
